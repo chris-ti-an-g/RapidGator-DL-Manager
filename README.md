@@ -109,6 +109,52 @@ npm install
 npm start
 ```
 
+### macOS
+
+Electron runs natively on macOS, so no VM or container is needed. With
+[Node.js](https://nodejs.org/) installed (or `brew install node`):
+
+```bash
+cd ~/Desktop/WebDL
+./run-mac.command
+```
+
+`run-mac.command` installs dependencies on first run, re-downloads the Electron
+runtime if the install skipped it, and then starts the app. You can also
+double-click it in Finder (first time: right-click → **Open**, since it is not
+signed). Or do it manually:
+
+```bash
+npm install
+npm start
+```
+
+Quit with **Cmd+Q**. If macOS asks whether the app may access your **Downloads**
+folder, allow it — that is where saved files go.
+
+#### Without installing Node.js
+
+The prebuilt Electron binary ships its own Node runtime, so no Node or npm is
+needed. `run-mac-nonode.command` downloads the matching Electron release
+(`darwin-arm64` or `darwin-x64`, version taken from `package-lock.json`) into
+`.electron/` once and runs this folder with it:
+
+```bash
+./run-mac-nonode.command
+```
+
+On the first launch, right-click → **Open** if macOS blocks the unsigned binary
+(the script already clears the quarantine flag itself).
+
+#### Ready-made `.app` from GitHub Actions
+
+If you want a plain double-clickable `WebDL.app` with no scripts at all, push
+the repo and run the **Build macOS app** workflow (Actions → *Build macOS app* →
+*Run workflow*). It produces `WebDL-arm64.dmg` and `WebDL-x64.dmg` as artifacts.
+Open the DMG and drag **WebDL** onto the *Applications* shortcut, then
+right-click → **Open** the first time (the bundle is unsigned, which is fine for
+personal use). Pick `arm64` for Apple Silicon, `x64` for Intel.
+
 Electron downloads its runtime on install. If `npm start` says Electron failed to install, run:
 
 ```bash

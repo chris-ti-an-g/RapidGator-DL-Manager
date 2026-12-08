@@ -134,3 +134,8 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# macOS launcher caches / packaged app
+.electron/
+.electron-cache/
+dist/
