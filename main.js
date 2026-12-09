@@ -41,6 +41,7 @@ let testing = false;
 let testingList = 'untested';
 let testAbort = null;
 let openCaptcha = new Map();
+const jobControllers = new Map();
 const rapidgatorReady = new Map();
 const RAPIDGATOR_GAP_MS = 120 * 60 * 1000;
 let progressTimer = null;
@@ -430,6 +431,7 @@ function makeJob(url) {
     progress: 'Queued',
     filePath: '',
     tone: 'yellow',
+    state: 'queued',
   };
 }
 
@@ -458,12 +460,19 @@ class JobQueue {
     return new Promise((resolve) => this.waiters.push(resolve));
   }
 
+  remove(id) {
+    const index = this.items.findIndex((job) => job.id === id);
+    if (index < 0) return false;
+    this.items.splice(index, 1);
+    return true;
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
     const leftover = this.items.splice(0);
     for (const job of leftover) {
-      if (job.tone !== 'green') markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
+      if (job.tone !== 'green') markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
     }
     for (const waiter of this.waiters.splice(0)) waiter(null);
   }
@@ -625,7 +634,19 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
             : `Saving ${name} (${formatBytes(got)})`;
           markJob(job, { progress, tone: 'yellow', status: 'Downloading' });
         });
+        // A per-file Stop must also kill an in-flight Electron download.
+        const cancelItem = () => {
+          try {
+            item.cancel();
+          } catch {
+            // Already finished.
+          }
+          partition.closeAllConnections().catch(() => {});
+        };
+        if (signal?.aborted) cancelItem();
+        else signal?.addEventListener('abort', cancelItem, { once: true });
         item.once('done', (_eventDone, state) => {
+          signal?.removeEventListener('abort', cancelItem);
           if (state === 'completed') finish(resolve, dest);
           else finish(reject, new Error(`The download stopped (${state}).`));
         });
@@ -860,65 +881,84 @@ async function downloadJob(run, job, proxy) {
 }
 
 async function execute(run, job) {
-  while (!run.signal.aborted) {
-    let entry;
-    try {
-      markJob(job, { status: 'Downloading', progress: 'Waiting for a proxy', tone: 'yellow' });
-      entry = await run.pool.rent(run.signal);
-    } catch (error) {
-      if (isAbort(error) || run.signal.aborted) {
-        markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
-        return;
-      }
-      markJob(job, { status: 'Failed', progress: 'No working proxies left', tone: 'red' });
-      log(`${job.url} failed. No working proxies left.`);
-      return;
-    }
+  // Each job gets its own abort source so a single row can be stopped while
+  // the rest of the queue keeps running. `jobRun` shadows only `signal`, so
+  // pool/folder/reuse keep coming from the shared run object.
+  const controller = new AbortController();
+  const jobRun = Object.create(run);
+  jobRun.signal = controller.signal;
+  const relay = () => controller.abort();
+  if (run.signal.aborted) controller.abort();
+  else run.signal.addEventListener('abort', relay, { once: true });
+  jobControllers.set(job.id, controller);
+  markJob(job, { state: 'running' });
 
-    markJob(job, { proxy: entry.proxy.display, status: 'Downloading', progress: 'Connecting', tone: 'yellow' });
-    if (isRapidgatorFile(job.url)) {
-      const waitMs = cooldownLeft(entry.proxy);
-      if (waitMs > 0) {
-        markJob(job, { status: 'Downloading', progress: `Rapidgator limit ${formatCooldown(waitMs)}`, tone: 'yellow' });
-        log(`${addressKey(entry.proxy)} already downloaded. Waiting ${formatCooldown(waitMs)} before another Rapidgator file.`);
-        run.pool.release(entry, waitMs);
-        continue;
-      }
-    }
-    log(`${entry.proxy.display} → ${job.url}`);
-    try {
-      const saved = await downloadJob(run, job, entry.proxy);
-      if (isRapidgatorFile(job.url)) rememberRapidgatorDownload(entry.proxy);
-      markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved });
-      log(`Saved ${saved}`);
-      run.pool.release(entry, run.reuse * 1000);
-      return;
-    } catch (error) {
-      if (isAbort(error) || run.signal.aborted) {
-        run.pool.release(entry, 0);
-        markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
+  const stop = (status, progress, state) => markJob(job, { status, progress, tone: 'red', state });
+
+  try {
+    while (!jobRun.signal.aborted) {
+      let entry;
+      try {
+        markJob(job, { status: 'Downloading', progress: 'Waiting for a proxy', tone: 'yellow' });
+        entry = await run.pool.rent(jobRun.signal);
+      } catch (error) {
+        if (isAbort(error) || jobRun.signal.aborted) {
+          stop('Stopped', 'Stopped', 'stopped');
+          return;
+        }
+        markJob(job, { status: 'Failed', progress: 'No working proxies left', tone: 'red', state: 'failed' });
+        log(`${job.url} failed. No working proxies left.`);
         return;
       }
-      if (error.skipped) {
-        run.pool.release(entry, 0);
-        markJob(job, { status: 'Stopped', progress: 'Skipped', tone: 'red' });
-        log(`Skipped ${job.url}`);
+
+      markJob(job, { proxy: entry.proxy.display, status: 'Downloading', progress: 'Connecting', tone: 'yellow' });
+      if (isRapidgatorFile(job.url)) {
+        const waitMs = cooldownLeft(entry.proxy);
+        if (waitMs > 0) {
+          markJob(job, { status: 'Downloading', progress: `Rapidgator limit ${formatCooldown(waitMs)}`, tone: 'yellow' });
+          log(`${addressKey(entry.proxy)} already downloaded. Waiting ${formatCooldown(waitMs)} before another Rapidgator file.`);
+          run.pool.release(entry, waitMs);
+          continue;
+        }
+      }
+      log(`${entry.proxy.display} → ${job.url}`);
+      try {
+        const saved = await downloadJob(jobRun, job, entry.proxy);
+        if (isRapidgatorFile(job.url)) rememberRapidgatorDownload(entry.proxy);
+        markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved, state: 'saved' });
+        log(`Saved ${saved}`);
+        run.pool.release(entry, run.reuse * 1000);
+        return;
+      } catch (error) {
+        if (isAbort(error) || jobRun.signal.aborted) {
+          run.pool.release(entry, 0);
+          stop('Stopped', 'Stopped', 'stopped');
+          return;
+        }
+        if (error.skipped) {
+          run.pool.release(entry, 0);
+          stop('Stopped', 'Skipped', 'skipped');
+          log(`Skipped ${job.url}`);
+          return;
+        }
+        if (isProxyDead(error)) {
+          log(`${entry.proxy.display} failed. ${error.message}`);
+          forgetWorking(entry.proxy);
+          run.pool.discard(entry);
+          markJob(job, { status: 'Downloading', progress: 'Switching proxy', tone: 'yellow' });
+          continue;
+        }
+        run.pool.release(entry, run.reuse * 1000);
+        markJob(job, { status: 'Failed', progress: error.message || 'Failed', tone: 'red', state: 'failed' });
+        log(`${job.url} failed. ${error.message}`);
         return;
       }
-      if (isProxyDead(error)) {
-        log(`${entry.proxy.display} failed. ${error.message}`);
-        forgetWorking(entry.proxy);
-        run.pool.discard(entry);
-        markJob(job, { status: 'Downloading', progress: 'Switching proxy', tone: 'yellow' });
-        continue;
-      }
-      run.pool.release(entry, run.reuse * 1000);
-      markJob(job, { status: 'Failed', progress: error.message || 'Failed', tone: 'red' });
-      log(`${job.url} failed. ${error.message}`);
-      return;
     }
+    stop('Stopped', 'Stopped', 'stopped');
+  } finally {
+    run.signal.removeEventListener('abort', relay);
+    jobControllers.delete(job.id);
   }
-  markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
 }
 
 function finishSession(run) {
@@ -958,6 +998,28 @@ function runWorkers(run) {
   for (let index = 0; index < count; index += 1) worker();
 }
 
+function createRun(created) {
+  const controller = stopSignal();
+  const run = {
+    controller,
+    signal: controller.signal,
+    queue: new JobQueue(),
+    pool: new ProxyPool(proxies.working),
+    folder: settings.folder,
+    parallel: settings.parallel,
+    reuse: settings.reuse,
+    active: 0,
+    finished: false,
+  };
+  sessionRun = run;
+  for (const job of created) run.queue.push(job);
+  sendJobs();
+  sendBusy();
+  log(`Started ${created.length} download${created.length === 1 ? '' : 's'}.`);
+  runWorkers(run);
+  return run;
+}
+
 function onStart(payload) {
   const links = extractLinks(payload?.links);
   if (!links.length) return { ok: false, message: 'Paste one http or https link.' };
@@ -987,24 +1049,7 @@ function onStart(payload) {
   fs.mkdirSync(settings.folder, { recursive: true });
   const created = links.map(makeJob);
   jobs.push(...created);
-  const controller = stopSignal();
-  const run = {
-    controller,
-    signal: controller.signal,
-    queue: new JobQueue(),
-    pool: new ProxyPool(proxies.working),
-    folder: settings.folder,
-    parallel: settings.parallel,
-    reuse: settings.reuse,
-    active: 0,
-    finished: false,
-  };
-  sessionRun = run;
-  for (const job of created) run.queue.push(job);
-  sendJobs();
-  sendBusy();
-  log(`Started ${created.length} download${created.length === 1 ? '' : 's'}.`);
-  runWorkers(run);
+  createRun(created);
   return { ok: true, clear: true };
 }
 
@@ -1017,6 +1062,62 @@ function onCancel() {
     if (win && !win.isDestroyed()) win.close();
   }
   log('Cancel requested.');
+  return { ok: true };
+}
+
+function jobById(id) {
+  return jobs.find((job) => job.id === id) || null;
+}
+
+function onJobStop(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (job.state === 'saved') return { ok: false, message: 'That file is already saved.' };
+  if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+    return { ok: false, message: 'That download is not running.' };
+  }
+
+  // Still waiting in the queue: take it out instead of aborting a worker.
+  if (job.state === 'queued') {
+    if (sessionRun && sessionRun.queue.remove(job.id)) {
+      markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
+      log(`Removed ${job.url} from the queue.`);
+      return { ok: true };
+    }
+    markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
+    return { ok: true };
+  }
+
+  const controller = jobControllers.get(job.id);
+  if (!controller || controller.signal.aborted) {
+    return { ok: false, message: 'That download is not running.' };
+  }
+  controller.abort();
+  log(`Stopping ${job.url}.`);
+  return { ok: true };
+}
+
+function onJobResume(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (!['stopped', 'skipped', 'failed'].includes(job.state)) {
+    return { ok: false, message: 'Only stopped, skipped or failed files can resume.' };
+  }
+  if (!proxies.working.length) {
+    return { ok: false, message: 'Downloads use the working list. Test proxies first.' };
+  }
+
+  markJob(job, { status: 'Queued', progress: 'Queued', tone: 'yellow', state: 'queued' });
+  log(`Resuming ${job.url}.`);
+
+  if (sessionRun && !sessionRun.controller.signal.aborted && !sessionRun.queue.closed) {
+    sessionRun.queue.push(job);
+    sendBusy();
+    return { ok: true };
+  }
+
+  fs.mkdirSync(settings.folder, { recursive: true });
+  createRun([job]);
   return { ok: true };
 }
 
@@ -1155,6 +1256,8 @@ function registerIpc() {
   ipcMain.handle('state:get', () => snapshot());
   ipcMain.handle('downloads:start', (_event, payload) => onStart(payload));
   ipcMain.handle('downloads:cancel', () => onCancel());
+  ipcMain.handle('job:stop', (_event, id) => onJobStop(id));
+  ipcMain.handle('job:resume', (_event, id) => onJobResume(id));
   ipcMain.handle('proxies:fetch', () => onFetch());
   ipcMain.handle('proxies:test', (_event, payload) => onTest(payload));
   ipcMain.handle('proxies:forget', () => {

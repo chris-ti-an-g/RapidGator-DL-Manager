@@ -63,6 +63,19 @@ function setBusy(busy, testing, testingList) {
   testWorkingButton.textContent = testingWorking ? 'Stop test' : 'Test Working';
 }
 
+function actionButton(label, kind, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `row-action ${kind}`;
+  button.textContent = label;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+  button.addEventListener('dblclick', (event) => event.stopPropagation());
+  return button;
+}
+
 function renderJobs(list) {
   jobs.replaceChildren();
   for (const job of list) {
@@ -75,6 +88,20 @@ function renderJobs(list) {
       cell.textContent = value;
       row.append(cell);
     }
+    const actions = document.createElement('td');
+    actions.className = 'actions';
+    if (job.state === 'running' || job.state === 'queued') {
+      actions.append(actionButton('Stop', 'stop', async () => {
+        const result = await window.webdl.stopJob(job.id);
+        if (result && !result.ok && result.message) summary.textContent = result.message;
+      }));
+    } else if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+      actions.append(actionButton('Resume', 'resume', async () => {
+        const result = await window.webdl.resumeJob(job.id);
+        if (result && !result.ok && result.message) summary.textContent = result.message;
+      }));
+    }
+    row.append(actions);
     row.title = 'Double-click to open this captcha window, or the saved file.';
     row.addEventListener('dblclick', () => window.webdl.showJob(job.id));
     jobs.append(row);

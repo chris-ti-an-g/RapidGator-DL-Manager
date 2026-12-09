@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('webdl', {
   openFolder: (folder) => ipcRenderer.invoke('folder:open', folder),
   openFile: (file) => ipcRenderer.invoke('file:open', file),
   showJob: (id) => ipcRenderer.invoke('job:show', id),
+  stopJob: (id) => ipcRenderer.invoke('job:stop', id),
+  resumeJob: (id) => ipcRenderer.invoke('job:resume', id),
   onEvent: (handler) => {
     const listener = (_event, payload) => handler(payload);
     ipcRenderer.on('event', listener);
