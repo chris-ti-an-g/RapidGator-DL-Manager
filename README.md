@@ -155,6 +155,22 @@ Open the DMG and drag **WebDL** onto the *Applications* shortcut, then
 right-click → **Open** the first time (the bundle is unsigned, which is fine for
 personal use). Pick `arm64` for Apple Silicon, `x64` for Intel.
 
+#### "WebDL.app is damaged and can't be opened"
+
+That is Gatekeeper reacting to an unsigned bundle, not a corrupt download. The
+workflow now ad-hoc signs every build, so a fresh artifact should not show it.
+For an app you already have, repair it locally:
+
+```bash
+xattr -cr /Applications/WebDL.app
+codesign --force --deep --sign - /Applications/WebDL.app
+open /Applications/WebDL.app
+```
+
+`--force --deep --sign -` applies an ad-hoc signature using no certificate,
+which is all macOS requires for personal use. If you are on Apple Silicon, make
+sure you grabbed the `arm64` DMG; the `x64` build needs Rosetta.
+
 Electron downloads its runtime on install. If `npm start` says Electron failed to install, run:
 
 ```bash

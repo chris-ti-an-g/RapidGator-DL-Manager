@@ -24,10 +24,17 @@ jobs:
       - name: Package .app
         run: npx --yes @electron/packager . WebDL --platform=darwin --arch=${{ matrix.arch }} --out=dist --overwrite
 
+      - name: Ad-hoc sign
+        run: |
+          APP="dist/WebDL-darwin-${{ matrix.arch }}/WebDL.app"
+          codesign --force --deep --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
       - name: Create DMG
         run: |
+          APP="dist/WebDL-darwin-${{ matrix.arch }}/WebDL.app"
           mkdir -p dmg
-          cp -R "dist/WebDL-darwin-${{ matrix.arch }}/WebDL.app" dmg/
+          ditto "$APP" "dmg/WebDL.app"
           ln -s /Applications dmg/Applications
           hdiutil create -volname "WebDL" -srcfolder dmg -ov -format UDZO "WebDL-${{ matrix.arch }}.dmg"
           rm -rf dmg
