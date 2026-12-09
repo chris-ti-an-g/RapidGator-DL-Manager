@@ -1,5 +1,5 @@
 const { setMaxListeners } = require('events');
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -176,6 +176,72 @@ function defaultSettings() {
     parallel: 6,
     reuse: 0,
   };
+}
+
+const CAPTCHA_SIZE = { width: 1040, height: 780 };
+
+// Keep captcha windows on a real display. The old "-3200, -3200" parking
+// trick only works on Windows; on macOS negative coordinates land outside the
+// desktop (or on whatever monitor is arranged to the left), and centring the
+// window from there is unreliable.
+function captchaArea(win) {
+  let ref = null;
+  if (mainWindow && !mainWindow.isDestroyed()) ref = mainWindow.getBounds();
+  else if (win && !win.isDestroyed()) ref = win.getBounds();
+  let display = null;
+  try {
+    display = ref ? screen.getDisplayMatching(ref) : null;
+  } catch {
+    display = null;
+  }
+  if (!display || !display.workArea || !display.workArea.width) {
+    display = screen.getPrimaryDisplay();
+  }
+  return display.workArea;
+}
+
+function captchaRect(win, size = CAPTCHA_SIZE) {
+  const area = captchaArea(win);
+  const width = Math.max(320, Math.min(size.width, area.width - 40));
+  const height = Math.max(240, Math.min(size.height, area.height - 40));
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+function parkCaptcha(win) {
+  if (!win || win.isDestroyed()) return;
+  if (process.platform === 'darwin') {
+    // No reliable off-screen coordinates on macOS, so hide it in place:
+    // fully transparent, on-screen, and not clickable.
+    win.setOpacity(0);
+    win.setIgnoreMouseEvents(true);
+    win.setBounds(captchaRect(win));
+    if (!win.isVisible()) win.showInactive();
+    return;
+  }
+  win.setOpacity(0);
+  win.setBounds({ x: -3200, y: -3200, ...CAPTCHA_SIZE });
+  if (!win.isVisible()) win.showInactive();
+}
+
+function revealCaptcha(win, title) {
+  if (!win || win.isDestroyed()) return;
+  win.setBounds(captchaRect(win));
+  win.setIgnoreMouseEvents(false);
+  win.setOpacity(1);
+  if (process.platform === 'darwin') {
+    try {
+      win.setHasShadow(true);
+    } catch {}
+  }
+  if (title) win.setTitle(title);
+  win.setSkipTaskbar(false);
+  win.show();
+  win.focus();
 }
 
 function clamp(value, min, max, fallback) {
@@ -568,8 +634,9 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
       win = new BrowserWindow({
         width: 1040,
         height: 780,
-        show: true,
+        show: false,
         opacity: 0,
+        hasShadow: false,
         skipTaskbar: true,
         title: `Solve captcha — ${proxy.display}`,
         backgroundColor: '#ffffff',
@@ -583,7 +650,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
           backgroundThrottling: false,
         },
       });
-      win.setBounds({ x: -3200, y: -3200, width: 1040, height: 780 });
+      parkCaptcha(win);
       win.webContents.setBackgroundThrottling(false);
       openCaptcha.set(job.id, win);
       let failedAt = 0;
@@ -601,12 +668,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
       const reveal = (title) => {
         if (!win || win.isDestroyed()) return;
         shown = true;
-        win.setOpacity(1);
-        win.setSkipTaskbar(false);
-        win.setTitle(title);
-        win.center();
-        win.show();
-        win.focus();
+        revealCaptcha(win, title);
         markJob(job, { status: 'Downloading', progress: 'Waiting for captcha', tone: 'yellow' });
         log(`Captcha needs you on ${proxy.display}.`);
       };
@@ -614,7 +676,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
         if (!win || win.isDestroyed()) return;
         shown = false;
         win.setSkipTaskbar(true);
-        win.setBounds({ x: -3200, y: -3200, width: 1040, height: 780 });
+        parkCaptcha(win);
       };
       const tryDownload = async () => {
         if (fileStarted || downloadTries >= 4) return false;
@@ -1134,10 +1196,7 @@ function registerIpc() {
   ipcMain.handle('job:show', (_event, id) => {
     const win = openCaptcha.get(id);
     if (win && !win.isDestroyed()) {
-      win.setOpacity(1);
-      win.setSkipTaskbar(false);
-      win.show();
-      win.focus();
+      revealCaptcha(win);
       return { ok: true };
     }
     const job = jobs.find((item) => item.id === id);
