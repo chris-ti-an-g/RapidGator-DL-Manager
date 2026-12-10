@@ -1,46 +1,49 @@
 name: Build macOS app
 
 on:
-  workflow_dispatch:
+  # workflow_dispatch:
   push:
-    branches: [main, master, add-macos-build]
+    branches:
+      - main
+      - master
+      - add-macos-build
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64]
-    runs-on: macos-latest
+    # strategy:
+    #   fail-fast: false
+    #   matrix:
+    #     arch: [arm64]
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - run: npm ci
 
       - name: Package .app
-        run: npx --yes @electron/packager . WebDL --platform=darwin --arch=${{ matrix.arch }} --out=dist --overwrite
+        run: npx --yes @electron/packager . WebDL --platform=darwin --arch=arm64 --out=dist --overwrite
 
       - name: Ad-hoc sign
         run: |
-          APP="dist/WebDL-darwin-${{ matrix.arch }}/WebDL.app"
+          APP="dist/WebDL-darwin-arm64/WebDL.app"
           codesign --force --deep --sign - --timestamp=none "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
       - name: Create DMG
         run: |
-          APP="dist/WebDL-darwin-${{ matrix.arch }}/WebDL.app"
+          APP="dist/WebDL-darwin-arm64/WebDL.app"
           mkdir -p dmg
           ditto "$APP" "dmg/WebDL.app"
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "WebDL" -srcfolder dmg -ov -format UDZO "WebDL-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "WebDL" -srcfolder dmg -ov -format UDZO "WebDL-arm64.dmg"
           rm -rf dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: WebDL-mac-${{ matrix.arch }}
-          path: WebDL-${{ matrix.arch }}.dmg
+          name: WebDL-mac
+          path: WebDL-arm64.dmg
           if-no-files-found: error
