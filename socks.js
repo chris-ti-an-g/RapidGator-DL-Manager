@@ -504,7 +504,7 @@ function pipeToFile(res, part, signal, onProgress) {
   });
 }
 
-async function downloadToFile(proxy, url, folder, { signal, onProgress } = {}) {
+async function downloadToFile(proxy, url, folder, { signal, onProgress, onName } = {}) {
   let current = url;
   let cookie = '';
   fs.mkdirSync(folder, { recursive: true });
@@ -532,7 +532,9 @@ async function downloadToFile(proxy, url, folder, { signal, onProgress } = {}) {
       error.statusCode = opened.res.statusCode;
       throw error;
     }
-    const dest = uniquePath(folder, safeName(filenameFrom(opened.res.headers['content-disposition'], current)));
+    const name = safeName(filenameFrom(opened.res.headers['content-disposition'], current));
+    if (onName) onName(name);
+    const dest = uniquePath(folder, name);
     const part = `${dest}.part`;
     try {
       await pipeToFile(opened.res, part, signal, onProgress);

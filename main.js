@@ -422,10 +422,29 @@ function extractLinks(text) {
   return [...new Set(found.map((link) => link.replace(/[),.;]+$/g, '')))];
 }
 
+function nameFromUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const last = parsed.pathname.split('/').filter(Boolean).pop() || '';
+    let decoded = last;
+    try {
+      decoded = decodeURIComponent(last);
+    } catch {
+      decoded = last;
+    }
+    const cleaned = safeName(decoded);
+    if (cleaned && cleaned !== 'download') return cleaned;
+    return parsed.hostname || url;
+  } catch {
+    return url;
+  }
+}
+
 function makeJob(url) {
   return {
     id: crypto.randomUUID(),
     url,
+    name: nameFromUrl(url),
     proxy: '',
     status: 'Queued',
     progress: 'Queued',
@@ -621,7 +640,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
         fs.mkdirSync(folder, { recursive: true });
         const dest = uniquePath(folder, name);
         item.setSavePath(dest);
-        markJob(job, { status: 'Downloading', progress: `Saving ${name}`, tone: 'yellow' });
+        markJob(job, { name, status: 'Downloading', progress: `Saving ${name}`, tone: 'yellow' });
         let last = 0;
         item.on('updated', () => {
           const now = Date.now();
@@ -861,6 +880,7 @@ async function downloadJob(run, job, proxy) {
   try {
     return await downloadToFile(proxy, job.url, run.folder, {
       signal: run.signal,
+      onName: (name) => markJob(job, { name }),
       onProgress: (got, total) => {
         const progress = total ? `${formatBytes(got)} / ${formatBytes(total)}` : formatBytes(got);
         markJob(job, { status: 'Downloading', progress, tone: 'yellow' });
@@ -925,7 +945,7 @@ async function execute(run, job) {
       try {
         const saved = await downloadJob(jobRun, job, entry.proxy);
         if (isRapidgatorFile(job.url)) rememberRapidgatorDownload(entry.proxy);
-        markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved, state: 'saved' });
+        markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved, name: path.basename(saved), state: 'saved' });
         log(`Saved ${saved}`);
         run.pool.release(entry, run.reuse * 1000);
         return;

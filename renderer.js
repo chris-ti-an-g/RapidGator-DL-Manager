@@ -81,10 +81,13 @@ function renderJobs(list) {
   for (const job of list) {
     const row = document.createElement('tr');
     row.className = job.tone || 'yellow';
-    const cells = [job.url, job.proxy || '', job.status || '', job.progress || ''];
+    const cells = [job.name || job.url, job.proxy || '', job.status || '', job.progress || ''];
     for (const [index, value] of cells.entries()) {
       const cell = document.createElement('td');
-      if (index === 0) cell.className = 'link';
+      if (index === 0) {
+        cell.className = 'link';
+        cell.title = job.url;
+      }
       cell.textContent = value;
       row.append(cell);
     }
