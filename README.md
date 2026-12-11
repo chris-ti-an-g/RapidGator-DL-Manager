@@ -42,6 +42,7 @@ links  →  working proxies  →  wait out the timer  →  captcha  →  Downloa
 | **Colors** | Yellow is in progress. Green is saved. Red is stopped or failed. |
 | **Double-click** | Opens that row's captcha window so you can see where it is stuck. A saved row opens the file. |
 | **Per file** | Every row carries **Stop** while it is queued or running, and **Resume** once it is stopped, skipped or failed. Stop on a queued row just removes it; stop on a running row aborts that file only, the rest of the queue keeps going. Resume re-queues the link and starts it again from the beginning (signature links cannot be byte-resumed). |
+| **Clear** | **Clear finished** removes every saved, stopped, skipped and failed row in one go. Each of those rows also has its own **Clear** button. Running and queued rows are never touched. |
 | **Two proxy lists** | Left is untested. Right is working. Downloads use only the working list. |
 | **One address** | Cloudflare keys off the IP, not the port. `1.2.3.4:1080` and `1.2.3.4:8080` count as the same proxy. |
 | **120 minutes** | After a Rapidgator file **actually saves**, that address waits 120 minutes. A failed captcha does not start the timer. |

@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('webdl', {
   showJob: (id) => ipcRenderer.invoke('job:show', id),
   stopJob: (id) => ipcRenderer.invoke('job:stop', id),
   resumeJob: (id) => ipcRenderer.invoke('job:resume', id),
+  clearJob: (id) => ipcRenderer.invoke('job:clear', id),
+  clearFinished: () => ipcRenderer.invoke('jobs:clear-finished'),
   onEvent: (handler) => {
     const listener = (_event, payload) => handler(payload);
     ipcRenderer.on('event', listener);

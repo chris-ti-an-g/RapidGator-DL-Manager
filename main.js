@@ -1141,6 +1141,40 @@ function onJobResume(id) {
   return { ok: true };
 }
 
+function isFinished(job) {
+  return job.state === 'saved' || job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed';
+}
+
+function dropJob(job) {
+  const win = openCaptcha.get(job.id);
+  if (win && !win.isDestroyed()) win.close();
+  openCaptcha.delete(job.id);
+  jobControllers.delete(job.id);
+  const index = jobs.indexOf(job);
+  if (index >= 0) jobs.splice(index, 1);
+}
+
+function onJobClear(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (!isFinished(job)) {
+    return { ok: false, message: 'Stop the download before clearing the row.' };
+  }
+  dropJob(job);
+  sendJobs();
+  log(`Cleared ${job.name || job.url} from the queue.`);
+  return { ok: true };
+}
+
+function onClearFinished() {
+  const removed = jobs.filter(isFinished);
+  if (!removed.length) return { ok: false, message: 'No saved or stopped rows to clear.' };
+  for (const job of removed) dropJob(job);
+  sendJobs();
+  log(`Cleared ${removed.length} finished row${removed.length === 1 ? '' : 's'}.`);
+  return { ok: true };
+}
+
 async function onFetch() {
   if (sessionRun || testing) return { ok: false, message: 'Wait until the current work finishes.' };
   const controller = stopSignal();
@@ -1278,6 +1312,8 @@ function registerIpc() {
   ipcMain.handle('downloads:cancel', () => onCancel());
   ipcMain.handle('job:stop', (_event, id) => onJobStop(id));
   ipcMain.handle('job:resume', (_event, id) => onJobResume(id));
+  ipcMain.handle('job:clear', (_event, id) => onJobClear(id));
+  ipcMain.handle('jobs:clear-finished', () => onClearFinished());
   ipcMain.handle('proxies:fetch', () => onFetch());
   ipcMain.handle('proxies:test', (_event, payload) => onTest(payload));
   ipcMain.handle('proxies:forget', () => {

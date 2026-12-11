@@ -1,6 +1,7 @@
 const links = document.querySelector('#links');
 const start = document.querySelector('#start');
 const cancel = document.querySelector('#cancel');
+const clearFinishedButton = document.querySelector('#clear-finished');
 const openFolder = document.querySelector('#open-folder');
 const summary = document.querySelector('#summary');
 const folder = document.querySelector('#folder');
@@ -98,11 +99,19 @@ function renderJobs(list) {
         const result = await window.webdl.stopJob(job.id);
         if (result && !result.ok && result.message) summary.textContent = result.message;
       }));
-    } else if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
-      actions.append(actionButton('Resume', 'resume', async () => {
-        const result = await window.webdl.resumeJob(job.id);
-        if (result && !result.ok && result.message) summary.textContent = result.message;
-      }));
+    } else {
+      if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+        actions.append(actionButton('Resume', 'resume', async () => {
+          const result = await window.webdl.resumeJob(job.id);
+          if (result && !result.ok && result.message) summary.textContent = result.message;
+        }));
+      }
+      if (job.state === 'saved' || job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+        actions.append(actionButton('Clear', 'clear', async () => {
+          const result = await window.webdl.clearJob(job.id);
+          if (result && !result.ok && result.message) summary.textContent = result.message;
+        }));
+      }
     }
     row.append(actions);
     row.title = 'Double-click to open this captcha window, or the saved file.';
@@ -185,6 +194,10 @@ start.addEventListener('click', async () => {
 });
 
 cancel.addEventListener('click', () => window.webdl.cancel());
+clearFinishedButton.addEventListener('click', async () => {
+  const result = await window.webdl.clearFinished();
+  if (result && !result.ok && result.message) summary.textContent = result.message;
+});
 fetchButton.addEventListener('click', () => window.webdl.fetchLists());
 async function runTest(list) {
   const result = await window.webdl.test({ ...formPayload(), list });

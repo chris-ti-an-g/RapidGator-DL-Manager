@@ -46,6 +46,7 @@
     td.link { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     td.actions { white-space: nowrap; width: 1%; }
     .row-action { height: 24px; padding: 0 8px; font-size: 12px; }
+    .row-action + .row-action { margin-left: 4px; }
     tbody tr { cursor: pointer; }
     tr.yellow { background: #f6e3a1; }
     tr.green { background: #b7e4be; cursor: pointer; }
@@ -75,6 +76,7 @@
       <div class="row">
         <button id="start" type="button">Start downloads</button>
         <button id="cancel" type="button" disabled>Cancel</button>
+        <button id="clear-finished" type="button" title="Remove all saved, stopped, skipped and failed rows">Clear finished</button>
         <button id="open-folder" type="button">Open folder</button>
         <span id="summary">Idle</span>
       </div>
