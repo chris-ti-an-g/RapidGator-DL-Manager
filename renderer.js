@@ -1,6 +1,7 @@
 const links = document.querySelector('#links');
 const start = document.querySelector('#start');
 const cancel = document.querySelector('#cancel');
+const clearFinishedButton = document.querySelector('#clear-finished');
 const openFolder = document.querySelector('#open-folder');
 const summary = document.querySelector('#summary');
 const folder = document.querySelector('#folder');
@@ -63,18 +64,56 @@ function setBusy(busy, testing, testingList) {
   testWorkingButton.textContent = testingWorking ? 'Stop test' : 'Test Working';
 }
 
+function actionButton(label, kind, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `row-action ${kind}`;
+  button.textContent = label;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+  button.addEventListener('dblclick', (event) => event.stopPropagation());
+  return button;
+}
+
 function renderJobs(list) {
   jobs.replaceChildren();
   for (const job of list) {
     const row = document.createElement('tr');
     row.className = job.tone || 'yellow';
-    const cells = [job.url, job.proxy || '', job.status || '', job.progress || ''];
+    const cells = [job.name || job.url, job.proxy || '', job.status || '', job.progress || ''];
     for (const [index, value] of cells.entries()) {
       const cell = document.createElement('td');
-      if (index === 0) cell.className = 'link';
+      if (index === 0) {
+        cell.className = 'link';
+        cell.title = job.url;
+      }
       cell.textContent = value;
       row.append(cell);
     }
+    const actions = document.createElement('td');
+    actions.className = 'actions';
+    if (job.state === 'running' || job.state === 'queued') {
+      actions.append(actionButton('Stop', 'stop', async () => {
+        const result = await window.webdl.stopJob(job.id);
+        if (result && !result.ok && result.message) summary.textContent = result.message;
+      }));
+    } else {
+      if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+        actions.append(actionButton('Resume', 'resume', async () => {
+          const result = await window.webdl.resumeJob(job.id);
+          if (result && !result.ok && result.message) summary.textContent = result.message;
+        }));
+      }
+      if (job.state === 'saved' || job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+        actions.append(actionButton('Clear', 'clear', async () => {
+          const result = await window.webdl.clearJob(job.id);
+          if (result && !result.ok && result.message) summary.textContent = result.message;
+        }));
+      }
+    }
+    row.append(actions);
     row.title = 'Double-click to open this captcha window, or the saved file.';
     row.addEventListener('dblclick', () => window.webdl.showJob(job.id));
     jobs.append(row);
@@ -155,6 +194,10 @@ start.addEventListener('click', async () => {
 });
 
 cancel.addEventListener('click', () => window.webdl.cancel());
+clearFinishedButton.addEventListener('click', async () => {
+  const result = await window.webdl.clearFinished();
+  if (result && !result.ok && result.message) summary.textContent = result.message;
+});
 fetchButton.addEventListener('click', () => window.webdl.fetchLists());
 async function runTest(list) {
   const result = await window.webdl.test({ ...formPayload(), list });

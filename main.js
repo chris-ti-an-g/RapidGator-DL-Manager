@@ -1,5 +1,5 @@
 const { setMaxListeners } = require('events');
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -41,6 +41,7 @@ let testing = false;
 let testingList = 'untested';
 let testAbort = null;
 let openCaptcha = new Map();
+const jobControllers = new Map();
 const rapidgatorReady = new Map();
 const RAPIDGATOR_GAP_MS = 120 * 60 * 1000;
 let progressTimer = null;
@@ -176,6 +177,72 @@ function defaultSettings() {
     parallel: 6,
     reuse: 0,
   };
+}
+
+const CAPTCHA_SIZE = { width: 1040, height: 780 };
+
+// Keep captcha windows on a real display. The old "-3200, -3200" parking
+// trick only works on Windows; on macOS negative coordinates land outside the
+// desktop (or on whatever monitor is arranged to the left), and centring the
+// window from there is unreliable.
+function captchaArea(win) {
+  let ref = null;
+  if (mainWindow && !mainWindow.isDestroyed()) ref = mainWindow.getBounds();
+  else if (win && !win.isDestroyed()) ref = win.getBounds();
+  let display = null;
+  try {
+    display = ref ? screen.getDisplayMatching(ref) : null;
+  } catch {
+    display = null;
+  }
+  if (!display || !display.workArea || !display.workArea.width) {
+    display = screen.getPrimaryDisplay();
+  }
+  return display.workArea;
+}
+
+function captchaRect(win, size = CAPTCHA_SIZE) {
+  const area = captchaArea(win);
+  const width = Math.max(320, Math.min(size.width, area.width - 40));
+  const height = Math.max(240, Math.min(size.height, area.height - 40));
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+function parkCaptcha(win) {
+  if (!win || win.isDestroyed()) return;
+  if (process.platform === 'darwin') {
+    // No reliable off-screen coordinates on macOS, so hide it in place:
+    // fully transparent, on-screen, and not clickable.
+    win.setOpacity(0);
+    win.setIgnoreMouseEvents(true);
+    win.setBounds(captchaRect(win));
+    if (!win.isVisible()) win.showInactive();
+    return;
+  }
+  win.setOpacity(0);
+  win.setBounds({ x: -3200, y: -3200, ...CAPTCHA_SIZE });
+  if (!win.isVisible()) win.showInactive();
+}
+
+function revealCaptcha(win, title) {
+  if (!win || win.isDestroyed()) return;
+  win.setBounds(captchaRect(win));
+  win.setIgnoreMouseEvents(false);
+  win.setOpacity(1);
+  if (process.platform === 'darwin') {
+    try {
+      win.setHasShadow(true);
+    } catch {}
+  }
+  if (title) win.setTitle(title);
+  win.setSkipTaskbar(false);
+  win.show();
+  win.focus();
 }
 
 function clamp(value, min, max, fallback) {
@@ -355,15 +422,35 @@ function extractLinks(text) {
   return [...new Set(found.map((link) => link.replace(/[),.;]+$/g, '')))];
 }
 
+function nameFromUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const last = parsed.pathname.split('/').filter(Boolean).pop() || '';
+    let decoded = last;
+    try {
+      decoded = decodeURIComponent(last);
+    } catch {
+      decoded = last;
+    }
+    const cleaned = safeName(decoded);
+    if (cleaned && cleaned !== 'download') return cleaned;
+    return parsed.hostname || url;
+  } catch {
+    return url;
+  }
+}
+
 function makeJob(url) {
   return {
     id: crypto.randomUUID(),
     url,
+    name: nameFromUrl(url),
     proxy: '',
     status: 'Queued',
     progress: 'Queued',
     filePath: '',
     tone: 'yellow',
+    state: 'queued',
   };
 }
 
@@ -392,12 +479,19 @@ class JobQueue {
     return new Promise((resolve) => this.waiters.push(resolve));
   }
 
+  remove(id) {
+    const index = this.items.findIndex((job) => job.id === id);
+    if (index < 0) return false;
+    this.items.splice(index, 1);
+    return true;
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
     const leftover = this.items.splice(0);
     for (const job of leftover) {
-      if (job.tone !== 'green') markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
+      if (job.tone !== 'green') markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
     }
     for (const waiter of this.waiters.splice(0)) waiter(null);
   }
@@ -546,7 +640,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
         fs.mkdirSync(folder, { recursive: true });
         const dest = uniquePath(folder, name);
         item.setSavePath(dest);
-        markJob(job, { status: 'Downloading', progress: `Saving ${name}`, tone: 'yellow' });
+        markJob(job, { name, status: 'Downloading', progress: `Saving ${name}`, tone: 'yellow' });
         let last = 0;
         item.on('updated', () => {
           const now = Date.now();
@@ -559,7 +653,19 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
             : `Saving ${name} (${formatBytes(got)})`;
           markJob(job, { progress, tone: 'yellow', status: 'Downloading' });
         });
+        // A per-file Stop must also kill an in-flight Electron download.
+        const cancelItem = () => {
+          try {
+            item.cancel();
+          } catch {
+            // Already finished.
+          }
+          partition.closeAllConnections().catch(() => {});
+        };
+        if (signal?.aborted) cancelItem();
+        else signal?.addEventListener('abort', cancelItem, { once: true });
         item.once('done', (_eventDone, state) => {
+          signal?.removeEventListener('abort', cancelItem);
           if (state === 'completed') finish(resolve, dest);
           else finish(reject, new Error(`The download stopped (${state}).`));
         });
@@ -568,8 +674,9 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
       win = new BrowserWindow({
         width: 1040,
         height: 780,
-        show: true,
+        show: false,
         opacity: 0,
+        hasShadow: false,
         skipTaskbar: true,
         title: `Solve captcha — ${proxy.display}`,
         backgroundColor: '#ffffff',
@@ -583,7 +690,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
           backgroundThrottling: false,
         },
       });
-      win.setBounds({ x: -3200, y: -3200, width: 1040, height: 780 });
+      parkCaptcha(win);
       win.webContents.setBackgroundThrottling(false);
       openCaptcha.set(job.id, win);
       let failedAt = 0;
@@ -601,12 +708,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
       const reveal = (title) => {
         if (!win || win.isDestroyed()) return;
         shown = true;
-        win.setOpacity(1);
-        win.setSkipTaskbar(false);
-        win.setTitle(title);
-        win.center();
-        win.show();
-        win.focus();
+        revealCaptcha(win, title);
         markJob(job, { status: 'Downloading', progress: 'Waiting for captcha', tone: 'yellow' });
         log(`Captcha needs you on ${proxy.display}.`);
       };
@@ -614,7 +716,7 @@ function openCaptchaWindow({ proxy, url, cookie, folder, signal, job }) {
         if (!win || win.isDestroyed()) return;
         shown = false;
         win.setSkipTaskbar(true);
-        win.setBounds({ x: -3200, y: -3200, width: 1040, height: 780 });
+        parkCaptcha(win);
       };
       const tryDownload = async () => {
         if (fileStarted || downloadTries >= 4) return false;
@@ -778,6 +880,7 @@ async function downloadJob(run, job, proxy) {
   try {
     return await downloadToFile(proxy, job.url, run.folder, {
       signal: run.signal,
+      onName: (name) => markJob(job, { name }),
       onProgress: (got, total) => {
         const progress = total ? `${formatBytes(got)} / ${formatBytes(total)}` : formatBytes(got);
         markJob(job, { status: 'Downloading', progress, tone: 'yellow' });
@@ -798,65 +901,84 @@ async function downloadJob(run, job, proxy) {
 }
 
 async function execute(run, job) {
-  while (!run.signal.aborted) {
-    let entry;
-    try {
-      markJob(job, { status: 'Downloading', progress: 'Waiting for a proxy', tone: 'yellow' });
-      entry = await run.pool.rent(run.signal);
-    } catch (error) {
-      if (isAbort(error) || run.signal.aborted) {
-        markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
-        return;
-      }
-      markJob(job, { status: 'Failed', progress: 'No working proxies left', tone: 'red' });
-      log(`${job.url} failed. No working proxies left.`);
-      return;
-    }
+  // Each job gets its own abort source so a single row can be stopped while
+  // the rest of the queue keeps running. `jobRun` shadows only `signal`, so
+  // pool/folder/reuse keep coming from the shared run object.
+  const controller = new AbortController();
+  const jobRun = Object.create(run);
+  jobRun.signal = controller.signal;
+  const relay = () => controller.abort();
+  if (run.signal.aborted) controller.abort();
+  else run.signal.addEventListener('abort', relay, { once: true });
+  jobControllers.set(job.id, controller);
+  markJob(job, { state: 'running' });
 
-    markJob(job, { proxy: entry.proxy.display, status: 'Downloading', progress: 'Connecting', tone: 'yellow' });
-    if (isRapidgatorFile(job.url)) {
-      const waitMs = cooldownLeft(entry.proxy);
-      if (waitMs > 0) {
-        markJob(job, { status: 'Downloading', progress: `Rapidgator limit ${formatCooldown(waitMs)}`, tone: 'yellow' });
-        log(`${addressKey(entry.proxy)} already downloaded. Waiting ${formatCooldown(waitMs)} before another Rapidgator file.`);
-        run.pool.release(entry, waitMs);
-        continue;
-      }
-    }
-    log(`${entry.proxy.display} → ${job.url}`);
-    try {
-      const saved = await downloadJob(run, job, entry.proxy);
-      if (isRapidgatorFile(job.url)) rememberRapidgatorDownload(entry.proxy);
-      markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved });
-      log(`Saved ${saved}`);
-      run.pool.release(entry, run.reuse * 1000);
-      return;
-    } catch (error) {
-      if (isAbort(error) || run.signal.aborted) {
-        run.pool.release(entry, 0);
-        markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
+  const stop = (status, progress, state) => markJob(job, { status, progress, tone: 'red', state });
+
+  try {
+    while (!jobRun.signal.aborted) {
+      let entry;
+      try {
+        markJob(job, { status: 'Downloading', progress: 'Waiting for a proxy', tone: 'yellow' });
+        entry = await run.pool.rent(jobRun.signal);
+      } catch (error) {
+        if (isAbort(error) || jobRun.signal.aborted) {
+          stop('Stopped', 'Stopped', 'stopped');
+          return;
+        }
+        markJob(job, { status: 'Failed', progress: 'No working proxies left', tone: 'red', state: 'failed' });
+        log(`${job.url} failed. No working proxies left.`);
         return;
       }
-      if (error.skipped) {
-        run.pool.release(entry, 0);
-        markJob(job, { status: 'Stopped', progress: 'Skipped', tone: 'red' });
-        log(`Skipped ${job.url}`);
+
+      markJob(job, { proxy: entry.proxy.display, status: 'Downloading', progress: 'Connecting', tone: 'yellow' });
+      if (isRapidgatorFile(job.url)) {
+        const waitMs = cooldownLeft(entry.proxy);
+        if (waitMs > 0) {
+          markJob(job, { status: 'Downloading', progress: `Rapidgator limit ${formatCooldown(waitMs)}`, tone: 'yellow' });
+          log(`${addressKey(entry.proxy)} already downloaded. Waiting ${formatCooldown(waitMs)} before another Rapidgator file.`);
+          run.pool.release(entry, waitMs);
+          continue;
+        }
+      }
+      log(`${entry.proxy.display} → ${job.url}`);
+      try {
+        const saved = await downloadJob(jobRun, job, entry.proxy);
+        if (isRapidgatorFile(job.url)) rememberRapidgatorDownload(entry.proxy);
+        markJob(job, { status: 'Saved', progress: 'Saved', tone: 'green', filePath: saved, name: path.basename(saved), state: 'saved' });
+        log(`Saved ${saved}`);
+        run.pool.release(entry, run.reuse * 1000);
+        return;
+      } catch (error) {
+        if (isAbort(error) || jobRun.signal.aborted) {
+          run.pool.release(entry, 0);
+          stop('Stopped', 'Stopped', 'stopped');
+          return;
+        }
+        if (error.skipped) {
+          run.pool.release(entry, 0);
+          stop('Stopped', 'Skipped', 'skipped');
+          log(`Skipped ${job.url}`);
+          return;
+        }
+        if (isProxyDead(error)) {
+          log(`${entry.proxy.display} failed. ${error.message}`);
+          forgetWorking(entry.proxy);
+          run.pool.discard(entry);
+          markJob(job, { status: 'Downloading', progress: 'Switching proxy', tone: 'yellow' });
+          continue;
+        }
+        run.pool.release(entry, run.reuse * 1000);
+        markJob(job, { status: 'Failed', progress: error.message || 'Failed', tone: 'red', state: 'failed' });
+        log(`${job.url} failed. ${error.message}`);
         return;
       }
-      if (isProxyDead(error)) {
-        log(`${entry.proxy.display} failed. ${error.message}`);
-        forgetWorking(entry.proxy);
-        run.pool.discard(entry);
-        markJob(job, { status: 'Downloading', progress: 'Switching proxy', tone: 'yellow' });
-        continue;
-      }
-      run.pool.release(entry, run.reuse * 1000);
-      markJob(job, { status: 'Failed', progress: error.message || 'Failed', tone: 'red' });
-      log(`${job.url} failed. ${error.message}`);
-      return;
     }
+    stop('Stopped', 'Stopped', 'stopped');
+  } finally {
+    run.signal.removeEventListener('abort', relay);
+    jobControllers.delete(job.id);
   }
-  markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red' });
 }
 
 function finishSession(run) {
@@ -896,6 +1018,28 @@ function runWorkers(run) {
   for (let index = 0; index < count; index += 1) worker();
 }
 
+function createRun(created) {
+  const controller = stopSignal();
+  const run = {
+    controller,
+    signal: controller.signal,
+    queue: new JobQueue(),
+    pool: new ProxyPool(proxies.working),
+    folder: settings.folder,
+    parallel: settings.parallel,
+    reuse: settings.reuse,
+    active: 0,
+    finished: false,
+  };
+  sessionRun = run;
+  for (const job of created) run.queue.push(job);
+  sendJobs();
+  sendBusy();
+  log(`Started ${created.length} download${created.length === 1 ? '' : 's'}.`);
+  runWorkers(run);
+  return run;
+}
+
 function onStart(payload) {
   const links = extractLinks(payload?.links);
   if (!links.length) return { ok: false, message: 'Paste one http or https link.' };
@@ -925,24 +1069,7 @@ function onStart(payload) {
   fs.mkdirSync(settings.folder, { recursive: true });
   const created = links.map(makeJob);
   jobs.push(...created);
-  const controller = stopSignal();
-  const run = {
-    controller,
-    signal: controller.signal,
-    queue: new JobQueue(),
-    pool: new ProxyPool(proxies.working),
-    folder: settings.folder,
-    parallel: settings.parallel,
-    reuse: settings.reuse,
-    active: 0,
-    finished: false,
-  };
-  sessionRun = run;
-  for (const job of created) run.queue.push(job);
-  sendJobs();
-  sendBusy();
-  log(`Started ${created.length} download${created.length === 1 ? '' : 's'}.`);
-  runWorkers(run);
+  createRun(created);
   return { ok: true, clear: true };
 }
 
@@ -955,6 +1082,96 @@ function onCancel() {
     if (win && !win.isDestroyed()) win.close();
   }
   log('Cancel requested.');
+  return { ok: true };
+}
+
+function jobById(id) {
+  return jobs.find((job) => job.id === id) || null;
+}
+
+function onJobStop(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (job.state === 'saved') return { ok: false, message: 'That file is already saved.' };
+  if (job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed') {
+    return { ok: false, message: 'That download is not running.' };
+  }
+
+  // Still waiting in the queue: take it out instead of aborting a worker.
+  if (job.state === 'queued') {
+    if (sessionRun && sessionRun.queue.remove(job.id)) {
+      markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
+      log(`Removed ${job.url} from the queue.`);
+      return { ok: true };
+    }
+    markJob(job, { status: 'Stopped', progress: 'Stopped', tone: 'red', state: 'stopped' });
+    return { ok: true };
+  }
+
+  const controller = jobControllers.get(job.id);
+  if (!controller || controller.signal.aborted) {
+    return { ok: false, message: 'That download is not running.' };
+  }
+  controller.abort();
+  log(`Stopping ${job.url}.`);
+  return { ok: true };
+}
+
+function onJobResume(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (!['stopped', 'skipped', 'failed'].includes(job.state)) {
+    return { ok: false, message: 'Only stopped, skipped or failed files can resume.' };
+  }
+  if (!proxies.working.length) {
+    return { ok: false, message: 'Downloads use the working list. Test proxies first.' };
+  }
+
+  markJob(job, { status: 'Queued', progress: 'Queued', tone: 'yellow', state: 'queued' });
+  log(`Resuming ${job.url}.`);
+
+  if (sessionRun && !sessionRun.controller.signal.aborted && !sessionRun.queue.closed) {
+    sessionRun.queue.push(job);
+    sendBusy();
+    return { ok: true };
+  }
+
+  fs.mkdirSync(settings.folder, { recursive: true });
+  createRun([job]);
+  return { ok: true };
+}
+
+function isFinished(job) {
+  return job.state === 'saved' || job.state === 'stopped' || job.state === 'skipped' || job.state === 'failed';
+}
+
+function dropJob(job) {
+  const win = openCaptcha.get(job.id);
+  if (win && !win.isDestroyed()) win.close();
+  openCaptcha.delete(job.id);
+  jobControllers.delete(job.id);
+  const index = jobs.indexOf(job);
+  if (index >= 0) jobs.splice(index, 1);
+}
+
+function onJobClear(id) {
+  const job = jobById(id);
+  if (!job) return { ok: false, message: 'Unknown queue item.' };
+  if (!isFinished(job)) {
+    return { ok: false, message: 'Stop the download before clearing the row.' };
+  }
+  dropJob(job);
+  sendJobs();
+  log(`Cleared ${job.name || job.url} from the queue.`);
+  return { ok: true };
+}
+
+function onClearFinished() {
+  const removed = jobs.filter(isFinished);
+  if (!removed.length) return { ok: false, message: 'No saved or stopped rows to clear.' };
+  for (const job of removed) dropJob(job);
+  sendJobs();
+  log(`Cleared ${removed.length} finished row${removed.length === 1 ? '' : 's'}.`);
   return { ok: true };
 }
 
@@ -1093,6 +1310,10 @@ function registerIpc() {
   ipcMain.handle('state:get', () => snapshot());
   ipcMain.handle('downloads:start', (_event, payload) => onStart(payload));
   ipcMain.handle('downloads:cancel', () => onCancel());
+  ipcMain.handle('job:stop', (_event, id) => onJobStop(id));
+  ipcMain.handle('job:resume', (_event, id) => onJobResume(id));
+  ipcMain.handle('job:clear', (_event, id) => onJobClear(id));
+  ipcMain.handle('jobs:clear-finished', () => onClearFinished());
   ipcMain.handle('proxies:fetch', () => onFetch());
   ipcMain.handle('proxies:test', (_event, payload) => onTest(payload));
   ipcMain.handle('proxies:forget', () => {
@@ -1134,10 +1355,7 @@ function registerIpc() {
   ipcMain.handle('job:show', (_event, id) => {
     const win = openCaptcha.get(id);
     if (win && !win.isDestroyed()) {
-      win.setOpacity(1);
-      win.setSkipTaskbar(false);
-      win.show();
-      win.focus();
+      revealCaptcha(win);
       return { ok: true };
     }
     const job = jobs.find((item) => item.id === id);

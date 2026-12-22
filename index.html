@@ -89,6 +89,9 @@
     th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--table-border); vertical-align: top; }
     th { position: sticky; top: 0; background: var(--table-header-bg); font-weight: 600; }
     td.link { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    td.actions { white-space: nowrap; width: 1%; }
+    .row-action { height: 24px; padding: 0 8px; font-size: 12px; }
+    .row-action + .row-action { margin-left: 4px; }
     tbody tr { cursor: pointer; }
     tr.yellow { background: var(--row-yellow-bg); }
     tr.green { background: var(--row-green-bg); cursor: pointer; }
@@ -119,6 +122,7 @@
       <div class="row">
         <button id="start" type="button">Start downloads</button>
         <button id="cancel" type="button" disabled>Cancel</button>
+        <button id="clear-finished" type="button" title="Remove all saved, stopped, skipped and failed rows">Clear finished</button>
         <button id="open-folder" type="button">Open folder</button>
         <button id="theme-toggle" type="button" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
         <span id="summary">Idle</span>
@@ -135,7 +139,7 @@
       <div class="queue-wrap">
         <table>
           <thead>
-            <tr><th>Link</th><th>Proxy</th><th>Status</th><th>Progress</th></tr>
+            <tr><th>File</th><th>Proxy</th><th>Status</th><th>Progress</th><th>Actions</th></tr>
           </thead>
           <tbody id="jobs"></tbody>
         </table>
