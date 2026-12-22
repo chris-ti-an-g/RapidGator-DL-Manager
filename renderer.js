@@ -175,3 +175,42 @@ browse.addEventListener('click', async () => {
 });
 
 window.webdl.getState().then(applyState);
+
+// --- Dark mode ---
+// The UI is styled with CSS variables; the body.dark class swaps the palette.
+const themeToggle = document.getElementById('theme-toggle');
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.body.classList.toggle('dark', dark);
+  if (themeToggle) {
+    themeToggle.textContent = dark ? '☀️' : '🌙';
+    const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    themeToggle.title = label;
+    themeToggle.setAttribute('aria-label', label);
+  }
+}
+
+function savedTheme() {
+  const stored = localStorage.getItem('webdl-theme');
+  return stored === 'dark' || stored === 'light' ? stored : null;
+}
+
+function detectTheme() {
+  return savedTheme() || (systemDark.matches ? 'dark' : 'light');
+}
+
+applyTheme(detectTheme());
+
+if (themeToggle) {
+  themeToggle.addEventListener('click', () => {
+    const next = document.body.classList.contains('dark') ? 'light' : 'dark';
+    localStorage.setItem('webdl-theme', next);
+    applyTheme(next);
+  });
+}
+
+systemDark.addEventListener('change', () => {
+  if (!savedTheme()) applyTheme(detectTheme());
+});
