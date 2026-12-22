@@ -6,48 +6,96 @@
   <title>WebDL</title>
   <style>
     :root {
-      color: #1d1f23;
-      background: #e7ebf0;
-      font: 14px "Segoe UI", sans-serif;
+      color-scheme: light;
+      --bg: #e7ebf0;
+      --panel-bg: #fff;
+      --panel-border: #d5dce4;
+      --button-bg: #fff;
+      --button-border: #b7c0cc;
+      --button-bg-hover: #f4f7fb;
+      --button-bg-disabled: #f3f5f8;
+      --input-bg: #fff;
+      --input-border: #c5ced8;
+      --input-text: #1d1f23;
+      --button-text: #1d1f23;
+      --disabled-text: #8b939e;
+      --hint-text: #4e5966;
+      --summary-text: #243041;
+      --table-header-bg: #f7f9fb;
+      --table-border: #e4e9ef;
+      --row-yellow-bg: #f6e3a1;
+      --row-green-bg: #b7e4be;
+      --row-red-bg: #f3c1c1;
+      --log-bg: #1c2128;
+      --log-text: #e6edf3;
+      --text-color: #1d1f23;
+    }
+    body.dark {
+      color-scheme: dark;
+      --bg: #23272e;
+      --panel-bg: #2d323a;
+      --panel-border: #5a5a5a;
+      --button-bg: #363942;
+      --button-border: #5a5a5a;
+      --button-bg-hover: #4a4d56;
+      --button-bg-disabled: #3e4249;
+      --input-bg: #2d323a;
+      --input-border: #5a5a5a;
+      --input-text: #e0e0e0;
+      --button-text: #e0e0e0;
+      --disabled-text: #6a6f78;
+      --hint-text: #a0a5ad;
+      --summary-text: #a0c8e8;
+      --table-header-bg: #2d323a;
+      --table-border: #3e4249;
+      --row-yellow-bg: #4a3f1a;
+      --row-green-bg: #1a4a2a;
+      --row-red-bg: #4a1a1a;
+      --log-bg: #181b20;
+      --log-text: #d0d8e0;
+      --text-color: #e0e0e0;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; }
+    body { margin: 0; background: var(--bg); color: var(--text-color); font: 14px "Segoe UI", sans-serif; }
     button, input, textarea { font: inherit; }
     button {
       height: 32px;
       padding: 0 12px;
-      border: 1px solid #b7c0cc;
+      border: 1px solid var(--button-border);
       border-radius: 4px;
-      background: #fff;
-      color: #1d1f23;
+      background: var(--button-bg);
+      color: var(--button-text);
     }
-    button:hover:not(:disabled) { background: #f4f7fb; }
-    button:disabled { color: #8b939e; background: #f3f5f8; }
+    button:hover:not(:disabled) { background: var(--button-bg-hover); }
+    button:disabled { color: var(--disabled-text); background: var(--button-bg-disabled); }
     input[type="text"], input[type="number"], textarea {
-      border: 1px solid #c5ced8;
+      border: 1px solid var(--input-border);
       border-radius: 4px;
-      background: #fff;
-      color: #1d1f23;
+      background: var(--input-bg);
+      color: var(--input-text);
     }
     input[type="number"] { width: 72px; height: 32px; padding: 0 8px; }
     textarea { width: 100%; resize: vertical; padding: 8px; }
     .app { display: flex; flex-direction: column; height: 100vh; padding: 12px; gap: 10px; overflow: auto; }
-    .panel { background: #fff; border: 1px solid #d5dce4; border-radius: 6px; padding: 12px; }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 6px; padding: 12px; }
     h1 { margin: 0 0 8px; font-size: 18px; }
     h2 { margin: 0 0 8px; font-size: 14px; }
-    .hint { margin: 0 0 8px; color: #4e5966; }
+    .hint { margin: 0 0 8px; color: var(--hint-text); }
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
     #links { height: 74px; }
-    #summary, #counts, #check { color: #243041; }
-    .queue-wrap { overflow: auto; max-height: 240px; border: 1px solid #d5dce4; border-radius: 4px; background: #fff; }
+    #summary, #counts, #check { color: var(--summary-text); }
+    .queue-wrap { overflow: auto; max-height: 240px; border: 1px solid var(--panel-border); border-radius: 4px; background: var(--panel-bg); }
     table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #e4e9ef; vertical-align: top; }
-    th { position: sticky; top: 0; background: #f7f9fb; font-weight: 600; }
+    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--table-border); vertical-align: top; }
+    th { position: sticky; top: 0; background: var(--table-header-bg); font-weight: 600; }
     td.link { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    td.actions { white-space: nowrap; width: 1%; }
+    .row-action { height: 24px; padding: 0 8px; font-size: 12px; }
+    .row-action + .row-action { margin-left: 4px; }
     tbody tr { cursor: pointer; }
-    tr.yellow { background: #f6e3a1; }
-    tr.green { background: #b7e4be; cursor: pointer; }
-    tr.red { background: #f3c1c1; }
+    tr.yellow { background: var(--row-yellow-bg); }
+    tr.green { background: var(--row-green-bg); cursor: pointer; }
+    tr.red { background: var(--row-red-bg); }
     .proxies { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; }
     .proxies textarea { height: 220px; }
     progress { width: 180px; height: 16px; }
@@ -56,12 +104,13 @@
       margin: 0;
       overflow: auto;
       padding: 8px;
-      background: #1c2128;
-      color: #e6edf3;
+      background: var(--log-bg);
+      color: var(--log-text);
       border-radius: 6px;
       font: 12px Consolas, monospace;
       white-space: pre-wrap;
     }
+    #theme-toggle { width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; }
   </style>
 </head>
 <body>
@@ -73,7 +122,9 @@
       <div class="row">
         <button id="start" type="button">Start downloads</button>
         <button id="cancel" type="button" disabled>Cancel</button>
+        <button id="clear-finished" type="button" title="Remove all saved, stopped, skipped and failed rows">Clear finished</button>
         <button id="open-folder" type="button">Open folder</button>
+        <button id="theme-toggle" type="button" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
         <span id="summary">Idle</span>
       </div>
       <div class="row">
@@ -88,7 +139,7 @@
       <div class="queue-wrap">
         <table>
           <thead>
-            <tr><th>Link</th><th>Proxy</th><th>Status</th><th>Progress</th></tr>
+            <tr><th>File</th><th>Proxy</th><th>Status</th><th>Progress</th><th>Actions</th></tr>
           </thead>
           <tbody id="jobs"></tbody>
         </table>

@@ -41,6 +41,8 @@ links  →  working proxies  →  wait out the timer  →  captcha  →  Downloa
 | **Queue** | Paste one link or a whole list. **Start downloads** moves them into the queue and clears the box. While a run is active the button becomes **Add to queue**. Rows run together. One file does not wait for the captcha above it. |
 | **Colors** | Yellow is in progress. Green is saved. Red is stopped or failed. |
 | **Double-click** | Opens that row's captcha window so you can see where it is stuck. A saved row opens the file. |
+| **Per file** | Every row carries **Stop** while it is queued or running, and **Resume** once it is stopped, skipped or failed. Stop on a queued row just removes it; stop on a running row aborts that file only, the rest of the queue keeps going. Resume re-queues the link and starts it again from the beginning (signature links cannot be byte-resumed). |
+| **Clear** | **Clear finished** removes every saved, stopped, skipped and failed row in one go. Each of those rows also has its own **Clear** button. Running and queued rows are never touched. |
 | **Two proxy lists** | Left is untested. Right is working. Downloads use only the working list. |
 | **One address** | Cloudflare keys off the IP, not the port. `1.2.3.4:1080` and `1.2.3.4:8080` count as the same proxy. |
 | **120 minutes** | After a Rapidgator file **actually saves**, that address waits 120 minutes. A failed captcha does not start the timer. |
@@ -108,6 +110,68 @@ cd %UserProfile%\Desktop\WebDL
 npm install
 npm start
 ```
+
+### macOS
+
+Electron runs natively on macOS, so no VM or container is needed. With
+[Node.js](https://nodejs.org/) installed (or `brew install node`):
+
+```bash
+cd ~/Desktop/WebDL
+./run-mac.command
+```
+
+`run-mac.command` installs dependencies on first run, re-downloads the Electron
+runtime if the install skipped it, and then starts the app. You can also
+double-click it in Finder (first time: right-click → **Open**, since it is not
+signed). Or do it manually:
+
+```bash
+npm install
+npm start
+```
+
+Quit with **Cmd+Q**. If macOS asks whether the app may access your **Downloads**
+folder, allow it — that is where saved files go.
+
+#### Without installing Node.js
+
+The prebuilt Electron binary ships its own Node runtime, so no Node or npm is
+needed. `run-mac-nonode.command` downloads the matching Electron release
+(`darwin-arm64` or `darwin-x64`, version taken from `package-lock.json`) into
+`.electron/` once and runs this folder with it:
+
+```bash
+./run-mac-nonode.command
+```
+
+On the first launch, right-click → **Open** if macOS blocks the unsigned binary
+(the script already clears the quarantine flag itself).
+
+#### Ready-made `.app` from GitHub Actions
+
+If you want a plain double-clickable `WebDL.app` with no scripts at all, push
+the repo and run the **Build macOS app** workflow (Actions → *Build macOS app* →
+*Run workflow*). It produces `WebDL-arm64.dmg` and `WebDL-x64.dmg` as artifacts.
+Open the DMG and drag **WebDL** onto the *Applications* shortcut, then
+right-click → **Open** the first time (the bundle is unsigned, which is fine for
+personal use). Pick `arm64` for Apple Silicon, `x64` for Intel.
+
+#### "WebDL.app is damaged and can't be opened"
+
+That is Gatekeeper reacting to an unsigned bundle, not a corrupt download. The
+workflow now ad-hoc signs every build, so a fresh artifact should not show it.
+For an app you already have, repair it locally:
+
+```bash
+xattr -cr /Applications/WebDL.app
+codesign --force --deep --sign - /Applications/WebDL.app
+open /Applications/WebDL.app
+```
+
+`--force --deep --sign -` applies an ad-hoc signature using no certificate,
+which is all macOS requires for personal use. If you are on Apple Silicon, make
+sure you grabbed the `arm64` DMG; the `x64` build needs Rosetta.
 
 Electron downloads its runtime on install. If `npm start` says Electron failed to install, run:
 
